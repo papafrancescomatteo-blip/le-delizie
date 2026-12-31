@@ -1,0 +1,27 @@
+services:
+  - type: web
+    name: le-delizie
+    runtime: node
+    region: frankfurt
+    plan: free
+    buildCommand: npm ci --omit=dev
+    startCommand: npm start
+    healthCheckPath: /salute
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        fromDatabase:
+          name: le-delizie-db
+          property: connectionString
+      # Email con cui si entra in /admin: Render la chiede alla creazione
+      - key: ADMIN_EMAIL
+        sync: false
+      # Password iniziale generata da Render, visibile in Environment
+      - key: ADMIN_PASSWORD
+        generateValue: true
+
+databases:
+  - name: le-delizie-db
+    region: frankfurt
+    plan: free
