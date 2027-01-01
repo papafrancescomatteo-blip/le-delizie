@@ -1,4 +1,5 @@
 import { html, money, effective } from './util.js';
+import { icon as adminIcon } from './admin-ui.js';
 
 export const categoryUrl = (c, parent) => `/shop/categoria-prodotto/${parent ? `${parent.slug}/` : ''}${c.slug}/`;
 export const productUrl = (p) => `/shop/shop/${p.slug}/`;
@@ -64,13 +65,18 @@ export function shopPage(ctx, { title, body, notice, full = false }) {
 </body></html>`;
 }
 
-const ADMIN_NAV = [['/admin', 'Riepilogo'], ['/admin/ordini', 'Ordini'], ['/admin/catalogazione', 'Catalogazione'], ['/admin/prodotti', 'Prodotti'],
-  ['/admin/prezzi', 'Prezzi'], ['/admin/categorie', 'Categorie'], ['/admin/spedizioni', 'Spedizioni'],
-  ['/admin/pagamenti', 'Pagamenti'], ['/admin/cassa', 'Carrelli'],
-  ['/admin/clienti', 'Clienti'], ['/admin/messaggi', 'Messaggi'], ['/admin/account', 'Accesso']];
+const ADMIN_NAV = [
+  ['', [['/admin', 'Oggi', 'oggi']]],
+  ['Vendite', [['/admin/ordini', 'Ordini', 'ordini', 'orders'], ['/admin/messaggi', 'Messaggi', 'messaggi', 'messages'], ['/admin/clienti', 'Clienti', 'clienti'], ['/admin/cassa', 'Carrelli lasciati', 'carrelli']]],
+  ['Catalogo', [['/admin/prodotti', 'Prodotti', 'prodotti'], ['/admin/categorie', 'Categorie', 'categorie']]],
+  ['Negozio', [['/admin/spedizioni', 'Spedizioni', 'spedizioni'], ['/admin/pagamenti', 'Pagamenti', 'pagamenti']]],
+];
 
-export function adminPage({ title, body, path, ok, error, bare = false }) {
-  const active = (h) => (h === '/admin' ? path === h : path.startsWith(h));
+export function adminPage({ title, lead, action, crumb, tabs, body, path, ok, error, counts = {}, bare = false }) {
+  const inside = (h) => path === h || (h !== '/admin' && path.startsWith(`${h}/`));
+  // Prezzi e Catalogazione sono schede di Prodotti
+  const active = (h) => inside(h) || (h === '/admin/prodotti' && (inside('/admin/prezzi') || inside('/admin/catalogazione')));
+  const item = ([h, l, i, count]) => html`<a href="${h}" ${active(h) ? html`aria-current="page"` : ''}>${adminIcon(i)}<span>${l}</span>${counts[count] ? html`<b>${counts[count]}</b>` : ''}</a>`;
   return html`<!doctype html>
 <html lang="it">
 <head>
@@ -83,12 +89,16 @@ export function adminPage({ title, body, path, ok, error, bare = false }) {
 <script src="/static/site.js" defer></script>
 </head>
 <body class="${bare ? 'bare' : ''}">
-${bare ? '' : html`<header class="bar"><strong><img src="/static/img/logo-chiaro.svg" alt="Delizie" width="120" height="35"> <span>Amministrazione</span></strong>
-  <nav aria-label="Amministrazione">${ADMIN_NAV.map(([h, l]) => html`<a href="${h}" ${active(h) ? html`aria-current="page"` : ''}>${l}</a>`)}</nav>
-  <div class="out"><a href="/shop/" target="_blank" rel="noopener">Vedi il sito</a>
-  <form method="post" action="/admin/logout"><button class="plain">Esci</button></form></div></header>`}
+${bare ? '' : html`<header class="bar"><a class="logo" href="/admin"><img src="/static/img/logo.svg" alt="Delizie, amministrazione" width="130" height="38"></a>
+  <button class="burger" type="button" aria-expanded="false" aria-controls="menu">Menu</button>
+  <div class="menu" id="menu"><nav aria-label="Amministrazione">${ADMIN_NAV.map(([group, items]) => html`<div>${group ? html`<h2>${group}</h2>` : ''}${items.map(item)}</div>`)}</nav>
+  <div class="out"><a href="/shop/" target="_blank" rel="noopener">${adminIcon('sito')}<span>Vedi il sito</span></a>${item(['/admin/account', 'Password', 'password'])}
+  <form method="post" action="/admin/logout"><button class="plain">${adminIcon('esci')}<span>Esci</span></button></form></div></div></header>`}
 <main>
-  <h1>${title}</h1>
+  ${bare ? html`<img class="mark" src="/static/img/logo.svg" alt="Delizie" width="170" height="50">` : ''}
+  ${crumb ? html`<p class="crumb"><a href="${crumb[0]}">${crumb[1]}</a></p>` : ''}
+  <div class="head"><div><h1>${title}</h1>${lead ? html`<p class="lead">${lead}</p>` : ''}</div>${action ?? ''}</div>
+  ${tabs ? html`<nav class="tabs" aria-label="Sezioni">${tabs.map(([h, l]) => html`<a href="${h}" ${inside(h) ? html`aria-current="page"` : ''}>${l}</a>`)}</nav>` : ''}
   ${ok ? html`<p class="ok" role="status">${ok}</p>` : ''}
   ${error ? html`<p class="err" role="alert">${error}</p>` : ''}
   ${body}

@@ -2,6 +2,8 @@ import { Router } from 'express';
 import multer from 'multer';
 import { html, money, moneyInput, parseMoney, slugify, text, toInt, list, effective, HttpError } from './util.js';
 import { adminPage, categoryUrl, productUrl } from './layout.js';
+import { badge, chips, empty, paidBadge, panel, saveBar, statusBadge, toggle, PRODUCT_TABS } from './admin-ui.js';
+import { ORDER_COLUMNS, checkoutOptions, orderNumber } from './orders.js';
 import { hashPassword, checkPassword, startSession, sessionUserId, endSession, limiter } from './auth.js';
 import { categoryTree } from './shop.js';
 import { addOrderAdmin } from './admin-orders.js';
@@ -25,12 +27,12 @@ const isDuplicate = (e) => e?.code === '23505';
 export function adminRouter(db) {
   const r = Router();
   const loginLimit = limiter(6, 15 * 60_000);
-  const send = (req, res, page) => res.send(String(adminPage({ path: req.originalUrl.split('?')[0].replace(/\/$/, ''), ok: OK[req.query.ok], ...page })));
+  const send = (req, res, page) => res.send(String(adminPage({ path: req.originalUrl.split('?')[0].replace(/\/$/, ''), ok: OK[req.query.ok], counts: req.counts, ...page })));
 
   // ---- accesso ----
   const loginPage = (req, res, { email = '', error, status = 200 } = {}) => {
     res.status(status);
-    send(req, res, { title: 'Accesso amministrativo', bare: true, error, body: html`<form method="post" action="/admin/login" class="card login">
+    send(req, res, { title: 'Accesso amministrativo', bare: true, error, body: html`<form method="post" action="/admin/login" class="card">
       <label>Email <input type="email" name="email" value="${email}" autocomplete="username" required autofocus></label>
       <label>Password <input type="password" name="password" autocomplete="current-password" required></label>
       <button>Entra</button></form><p><a href="/shop/">Torna al sito</a></p>` });
@@ -55,6 +57,8 @@ export function adminRouter(db) {
   r.use(async (req, res, next) => {
     req.adminId = await sessionUserId(db, req, 'admin');
     if (!req.adminId) return res.redirect(303, '/admin/login');
+    // Contatori del menu
+    [req.counts] = await db.query(`SELECT (SELECT count(*)::int FROM orders WHERE status = 'ricevuto') AS orders, (SELECT count(*)::int FROM messages WHERE NOT read) AS messages`);
     next();
   });
   r.post('/logout', async (req, res) => { await endSession(db, req, res, 'admin'); res.redirect(303, '/admin/login'); });
@@ -69,20 +73,42 @@ export function adminRouter(db) {
     <option value="${c.id}" ${selected === c.id ? html`selected` : ''}>${c.name}</option>${c.children.map((k) => html`<option value="${k.id}" ${selected === k.id ? html`selected` : ''}>— ${k.name}</option>`)}`)}`;
 
   r.get('/', async (req, res) => {
-    const s = await one(`SELECT
+    const [s, shop, orders] = await Promise.all([one(`SELECT
       (SELECT count(*)::int FROM products) AS products, (SELECT count(*)::int FROM products WHERE NOT published) AS hidden,
       (SELECT count(*)::int FROM products WHERE stock = 0) AS soldout, (SELECT count(*)::int FROM products WHERE price_cents IS NULL) AS noprice,
+      (SELECT count(*)::int FROM products WHERE vat_rate IS NULL) AS novat,
       (SELECT count(*)::int FROM products p WHERE NOT EXISTS (SELECT 1 FROM product_categories pc WHERE pc.product_id = p.id)) AS nocat,
-      (SELECT count(*)::int FROM categories) AS categories, (SELECT count(*)::int FROM customers) AS customers,
-      (SELECT count(DISTINCT cart_id)::int FROM cart_items) AS carts, (SELECT count(*)::int FROM messages WHERE NOT read) AS unread,
-      (SELECT count(*)::int FROM orders WHERE status = 'ricevuto') AS neworders, (SELECT count(*)::int FROM orders WHERE paid_at IS NULL AND status <> 'annullato') AS unpaid`);
-    const tile = (n, label, href) => html`<a class="tile" href="${href}"><b>${n}</b>${label}</a>`;
-    send(req, res, { title: 'Riepilogo', body: html`<div class="tiles">
-      ${tile(s.neworders, 'nuovi ordini', '/admin/ordini?stato=ricevuto')}${tile(s.unpaid, 'ordini da pagare', '/admin/ordini?pagamento=da-pagare')}
-      ${tile(s.products, 'prodotti', '/admin/prodotti')}${tile(s.categories, 'categorie', '/admin/categorie')}${tile(s.customers, 'clienti registrati', '/admin/clienti')}
-      ${tile(s.carts, 'carrelli aperti', '/admin/cassa')}${tile(s.unread, 'messaggi da leggere', '/admin/messaggi')}</div>
-      <h2>Da sistemare</h2><div class="tiles">${tile(s.noprice, 'senza prezzo', '/admin/prezzi?stato=senza-prezzo')}${tile(s.soldout, 'esauriti', '/admin/catalogazione?stato=esauriti')}
-      ${tile(s.hidden, 'nascosti dal sito', '/admin/catalogazione?stato=nascosti')}${tile(s.nocat, 'senza categoria', '/admin/catalogazione?stato=senza-categoria')}</div>` });
+      (SELECT count(*)::int FROM orders WHERE paid_at IS NULL AND status <> 'annullato') AS unpaid`), checkoutOptions(db),
+    db.query(`SELECT ${ORDER_COLUMNS} FROM orders ORDER BY id DESC LIMIT 6`)]);
+    const { counts } = req;
+    const n = (v, uno, tanti) => (v === 1 ? uno : tanti);
+    const todo = [
+      [counts.orders, n(counts.orders, 'nuovo ordine da preparare', 'nuovi ordini da preparare'), 'Vedi gli ordini', '/admin/ordini?stato=ricevuto'],
+      [s.unpaid, n(s.unpaid, 'ordine in attesa di pagamento', 'ordini in attesa di pagamento'), 'Controlla', '/admin/ordini?pagamento=da-pagare'],
+      [counts.messages, n(counts.messages, 'messaggio da leggere', 'messaggi da leggere'), 'Leggi', '/admin/messaggi'],
+      [s.noprice, n(s.noprice, 'prodotto senza prezzo: non si può acquistare', 'prodotti senza prezzo: non si possono acquistare'), 'Metti i prezzi', '/admin/prezzi?stato=senza-prezzo'],
+      [s.soldout, n(s.soldout, 'prodotto esaurito', 'prodotti esauriti'), 'Vedi quali', '/admin/prodotti?stato=esauriti'],
+      [s.nocat, n(s.nocat, 'prodotto senza categoria', 'prodotti senza categoria'), 'Assegna', '/admin/catalogazione?stato=senza-categoria'],
+      [s.hidden, n(s.hidden, 'prodotto nascosto dal sito', 'prodotti nascosti dal sito'), 'Vedi quali', '/admin/prodotti?stato=nascosti'],
+    ].filter(([v]) => v > 0);
+    const courier = shop.methods.some((m) => !m.pickup);
+    const steps = [
+      [courier, 'Attiva il corriere', 'Scrivi quanto costa la spedizione. Se fate solo ritiro in negozio, salta questo passo.', '/admin/spedizioni'],
+      [shop.payments.length > 0, 'Scegli come farti pagare', 'Bonifico, contrassegno o pagamento in negozio.', '/admin/pagamenti'],
+      [s.noprice + s.novat === 0, 'Controlla prezzi e IVA', s.noprice + s.novat ? `${s.noprice} senza prezzo, ${s.novat} senza IVA.` : 'Tutti i prodotti sono a posto.', '/admin/prezzi'],
+      [false, 'Apri il negozio', 'Accendi “Accetta ordini online”.', '/admin/pagamenti'],
+    ];
+    const today = new Intl.DateTimeFormat('it-IT', { timeZone: 'Europe/Rome', weekday: 'long', day: 'numeric', month: 'long' }).format(new Date());
+    send(req, res, { title: 'Oggi', lead: today.charAt(0).toUpperCase() + today.slice(1), body: html`
+      <section class="door"><div><h2>${shop.open ? 'Il negozio online è aperto' : 'Il negozio online è chiuso'}</h2>
+        <p>${shop.open ? 'I clienti possono comprare dal sito.' : 'I clienti vedono i prodotti ma non possono ancora ordinare.'}</p>
+        <p class="door-links"><a class="btn" href="/admin/pagamenti">${shop.open ? 'Gestisci o chiudi' : 'Apri il negozio'}</a><a href="/shop/" target="_blank" rel="noopener">Guarda il sito</a></p></div>
+        <div class="sign ${shop.open ? 'is-open' : ''}" aria-hidden="true"><b>${shop.open ? 'Aperto' : 'Chiuso'}</b></div></section>
+      ${shop.open ? '' : panel('Prima di aprire', html`<ol class="steps">${steps.map(([done, t, d, href]) => html`<li class="${done ? 'done' : ''}"><div><a href="${href}">${t}</a><p>${d}</p></div>${done ? badge('Fatto', 'good') : ''}</li>`)}</ol>`)}
+      <div class="halves">
+      ${panel('Da fare', todo.length ? html`<ul class="todo">${todo.map(([v, t, a, href]) => html`<li><b>${v}</b><span>${t}</span><a href="${href}">${a}</a></li>`)}</ul>` : html`<p class="muted">Niente in sospeso.</p>`)}
+      ${panel('Ultimi ordini', orders.length ? html`<ul class="recent">${orders.map((o) => html`<li><a href="/admin/ordini/${o.id}">${o.customer_name}</a><b>${money(o.total_cents)}</b><small>${orderNumber(o)}, ${o.created}</small>${statusBadge(o)}</li>`)}</ul><p><a href="/admin/ordini">Tutti gli ordini</a></p>` : html`<p class="muted">Gli ordini dei clienti compariranno qui.</p>`)}
+      </div>` });
   });
 
   // ---- elenco prodotti con filtri, condiviso da Prodotti, Prezzi e Catalogazione ----
@@ -106,53 +132,66 @@ export function adminRouter(db) {
     }
     if (state) where.push(STATES[state][1]);
     const cond = where.join(' AND ');
-    const { n } = await one(`SELECT count(*)::int AS n FROM products p WHERE ${cond}`, params);
+    const keys = Object.keys(STATES);
+    const base = where.slice(0, state ? -1 : undefined).join(' AND ');
+    const tally = await one(`SELECT count(*)::int AS tutti, ${keys.map((k, i) => `count(*) FILTER (WHERE ${STATES[k][1]})::int AS s${i}`).join(', ')} FROM products p WHERE ${base}`, params);
+    const n = state ? tally[`s${keys.indexOf(state)}`] : tally.tutti;
     const pages = Math.max(1, Math.ceil(n / PER_PAGE));
     const page = Math.min(pages, Math.max(1, toInt(req.query.pagina) ?? 1));
     const items = await db.query(`SELECT p.*, COALESCE((SELECT string_agg(c.name, ', ' ORDER BY c.position) FROM product_categories pc JOIN categories c ON c.id = pc.category_id WHERE pc.product_id = p.id), '') AS cats
       FROM products p WHERE ${cond} ORDER BY p.name, p.id LIMIT ${PER_PAGE} OFFSET ${(page - 1) * PER_PAGE}`, params);
-    const qs = (i) => new URLSearchParams({ ...(q && { q }), ...(cat !== null && { categoria: cat }), ...(state && { stato: state }), pagina: i }).toString();
+    const qs = (i, st = state) => new URLSearchParams({ ...(q && { q }), ...(cat !== null && { categoria: cat }), ...(st && { stato: st }), pagina: i }).toString();
     return { items, tree, back: qs(page),
-      filter: html`<form class="filter"><label>Cerca <input type="search" name="q" value="${q}" placeholder="nome, codice, marca"></label>
-        <label>Categoria <select name="categoria">${options(tree, cat, 'Tutte')}</select></label>
-        <label>Stato <select name="stato"><option value="">Tutti</option>${Object.entries(STATES).map(([k, [l]]) => html`<option value="${k}" ${state === k ? html`selected` : ''}>${l}</option>`)}</select></label>
-        <button class="ghost">Filtra</button><span>${n} ${n === 1 ? 'prodotto' : 'prodotti'}</span></form>`,
+      filter: html`<form class="filter" data-auto><input type="hidden" name="stato" value="${state}"><label class="grow">Cerca <input type="search" name="q" value="${q}" placeholder="Nome, codice o marca"></label>
+        <label>Categoria <select name="categoria">${options(tree, cat, 'Tutte le categorie')}</select></label><button class="ghost">Cerca</button>${q || cat !== null ? html`<a class="reset" href="?">Togli i filtri</a>` : ''}</form>
+        ${chips('Filtra i prodotti', [[`?${qs(1, '')}`, 'Tutti', tally.tutti, !state], ...keys.map((k, i) => [`?${qs(1, k)}`, STATES[k][0], tally[`s${i}`], state === k]).filter(([, , v, on]) => v || on)])}`,
+      none: empty('Nessun prodotto trovato', html`Prova con un’altra ricerca oppure <a href="?">togli i filtri</a>.`),
       pager: pages > 1 ? html`<nav class="pages" aria-label="Pagine">${Array.from({ length: pages }, (_, i) => i + 1).map((i) => (i === page ? html`<b>${i}</b>` : html`<a href="?${qs(i)}">${i}</a>`))}</nav>` : '' };
   };
   const thumb = (p) => (p.image ? html`<img src="${p.image}" alt="" loading="lazy">` : html`<i class="noimg"></i>`);
-  const stockLabel = (p) => (p.stock === null ? 'Disponibile' : p.stock === 0 ? 'Esaurito' : p.stock);
+  const stockLabel = (p) => (p.stock === null ? html`<span class="muted">Sempre disponibile</span>` : p.stock === 0 ? badge('Esaurito', 'bad') : `${p.stock} ${p.stock === 1 ? 'pezzo' : 'pezzi'}`);
+  const named = (p) => html`<a href="/admin/prodotti/${p.id}">${p.name}</a><small>${p.sku}</small>`;
+  const shown = (p) => html`${p.published ? badge('Visibile', 'good') : badge('Nascosto')}${p.featured ? badge('In evidenza', 'gold') : ''}`;
+  const priceOf = (p) => (effective(p) === null ? badge('Senza prezzo', 'bad') : p.sale_cents !== null ? html`<b>${money(p.sale_cents)}</b> <del>${money(p.price_cents)}</del>` : html`<b>${money(p.price_cents)}</b>`);
   /** Ritorna all'elenco mantenendo i filtri, senza accettare indirizzi arbitrari */
   const backTo = (base, req) => { const p = new URLSearchParams(text(req.body.back, 500)); p.set('ok', 'salvato'); return `${base}?${p}`; };
 
   // ---- prodotti ----
+  const newProduct = html`<a class="btn" href="/admin/prodotti/nuovo">Nuovo prodotto</a>`;
   r.get('/prodotti', async (req, res) => {
-    const { items, filter, pager } = await findProducts(req);
-    send(req, res, { title: 'Prodotti', body: html`<p><a class="btn" href="/admin/prodotti/nuovo">Nuovo prodotto</a></p>${filter}
-      <div class="scroll"><table><thead><tr><th></th><th>Prodotto</th><th>Codice</th><th>Prezzo</th><th>Giacenza</th><th>Sul sito</th></tr></thead><tbody>
-      ${items.map((p) => html`<tr><td>${thumb(p)}</td><td><a href="/admin/prodotti/${p.id}">${p.name}</a></td><td class="sku">${p.sku}</td><td>${money(effective(p))}</td><td>${stockLabel(p)}</td><td>${p.published ? 'Sì' : 'No'}</td></tr>`)}
-      </tbody></table></div>${pager}` });
+    const { items, filter, pager, none } = await findProducts(req);
+    send(req, res, { title: 'Prodotti', lead: 'Tocca un prodotto per cambiare foto, testi, prezzo e disponibilità.', action: newProduct, tabs: PRODUCT_TABS, body: html`${filter}
+      ${items.length ? html`<div class="scroll"><table class="rows"><thead><tr><th></th><th>Prodotto</th><th>Categoria</th><th>Prezzo</th><th>Giacenza</th><th>Sul sito</th></tr></thead><tbody>
+      ${items.map((p) => html`<tr><td class="pic">${thumb(p)}</td><td class="main">${named(p)}</td><td data-l="Categoria">${p.cats || badge('Nessuna', 'bad')}</td><td data-l="Prezzo" class="nowrap">${priceOf(p)}</td><td data-l="Giacenza">${stockLabel(p)}</td><td data-l="Sul sito">${shown(p)}</td></tr>`)}
+      </tbody></table></div>${pager}` : none}` });
   });
 
   const productForm = async (req, res, p, { selected = [], errors = [] } = {}) => {
     const tree = await categoryTree(db);
-    const box = (c) => html`<label class="check"><input type="checkbox" name="categories" value="${c.id}" ${selected.includes(c.id) ? html`checked` : ''}> ${c.name}</label>`;
+    const box = (c, label = c.name) => html`<label class="check"><input type="checkbox" name="categories" value="${c.id}" ${selected.includes(c.id) ? html`checked` : ''}> ${label}</label>`;
+    const group = (c) => {
+      if (!c.children.length) return box(c);
+      const on = [c, ...c.children].filter((k) => selected.includes(k.id)).length;
+      return html`<details ${on ? html`open` : ''}><summary>${c.name}${on ? html` <b>${on}</b>` : ''}</summary>${box(c, `Tutta “${c.name}”`)}${c.children.map((k) => box(k))}</details>`;
+    };
     if (errors.length) res.status(422);
-    send(req, res, { title: p.id ? p.name || 'Prodotto' : 'Nuovo prodotto', error: errors.join('. '), body: html`
-      <form method="post" enctype="multipart/form-data" action="/admin/prodotti/${p.id ?? 'nuovo'}" class="cols"><div class="card">
-        <label>Nome * <input name="name" value="${p.name}" maxlength="200" required></label>
-        <div class="row"><label>Codice articolo <input name="sku" value="${p.sku}" maxlength="40" placeholder="automatico"></label><label>Codice a barre (EAN) <input name="barcode" value="${p.barcode}" maxlength="20" inputmode="numeric"></label></div>
-        <div class="row"><label>Marca <input name="brand" value="${p.brand}" maxlength="100"></label><label>Formato <input name="format" value="${p.format}" maxlength="60" placeholder="es. 250 g"></label></div>
-        <label>Descrizione <textarea name="description" rows="6" maxlength="5000">${p.description}</textarea></label>
-        <div class="row"><label>Prezzo € <input name="price" value="${p.price ?? moneyInput(p.price_cents)}" inputmode="decimal"></label><label>Prezzo in offerta € <input name="sale" value="${p.sale ?? moneyInput(p.sale_cents)}" inputmode="decimal"></label>
-          <label>IVA <select name="vat_rate"><option value="">Non indicata</option>${VAT.map((v) => html`<option value="${v}" ${p.vat_rate === v ? html`selected` : ''}>${v}%</option>`)}</select></label></div>
-        <label>Giacenza <input name="stock" type="number" min="0" max="999999" value="${p.stock}"><small>Vuoto = sempre disponibile, 0 = esaurito</small></label>
-        <label>Foto (JPG, PNG o WebP, massimo 4 MB) <input type="file" name="photo" accept="image/jpeg,image/png,image/webp"></label>
-        ${p.image ? html`<div class="current"><img src="${p.image}" alt="Foto attuale"><label class="check"><input type="checkbox" name="remove_photo" value="1"> Rimuovi la foto</label></div>` : ''}
-        <label class="check"><input type="checkbox" name="published" value="1" ${p.published ? html`checked` : ''}> Visibile sul sito</label>
-        <label class="check"><input type="checkbox" name="featured" value="1" ${p.featured ? html`checked` : ''}> Prodotto in evidenza (in home i 6 modificati più di recente)</label>
-        <button>Salva prodotto</button> ${p.id && p.published ? html`<a href="${productUrl(p)}" target="_blank" rel="noopener">Vedi sul sito</a>` : ''}</div>
-      <fieldset class="card cats"><legend>Categorie</legend>${tree.map((c) => html`${box(c)}${c.children.length ? html`<div class="kids">${c.children.map(box)}</div>` : ''}`)}</fieldset></form>
-      ${p.id ? html`<form method="post" action="/admin/prodotti/${p.id}/elimina" data-confirm="Eliminare definitivamente questo prodotto?"><button class="danger">Elimina prodotto</button></form>` : ''}` });
+    send(req, res, { title: p.id ? p.name || 'Prodotto' : 'Nuovo prodotto', crumb: ['/admin/prodotti', 'Prodotti'], error: errors.join('. '),
+      action: p.id && p.published ? html`<a class="btn ghost" href="${productUrl(p)}" target="_blank" rel="noopener">Vedi sul sito</a>` : '', body: html`
+      <form method="post" enctype="multipart/form-data" action="/admin/prodotti/${p.id ?? 'nuovo'}" data-watch><div class="cols"><div class="stack">
+        ${panel('Descrizione', html`<label>Nome * <input name="name" value="${p.name}" maxlength="200" required></label>
+          <div class="row"><label>Marca <input name="brand" value="${p.brand}" maxlength="100"></label><label>Formato <input name="format" value="${p.format}" maxlength="60" placeholder="es. 250 g"></label></div>
+          <label>Testo per il cliente <textarea name="description" rows="6" maxlength="5000">${p.description}</textarea></label>`)}
+        ${panel('Prezzo', html`<div class="row"><label>Prezzo € <input name="price" value="${p.price ?? moneyInput(p.price_cents)}" inputmode="decimal" placeholder="es. 12,50"></label><label>Prezzo in offerta € <input name="sale" value="${p.sale ?? moneyInput(p.sale_cents)}" inputmode="decimal"><small>Vuoto = nessuna offerta</small></label>
+          <label>IVA <select name="vat_rate"><option value="">Non indicata</option>${VAT.map((v) => html`<option value="${v}" ${p.vat_rate === v ? html`selected` : ''}>${v}%</option>`)}</select></label></div>`, 'Prezzi IVA inclusa. Senza prezzo il prodotto si vede ma non si può acquistare.')}
+        ${panel('Magazzino', html`<div class="row"><label>Pezzi disponibili <input name="stock" type="number" min="0" max="999999" value="${p.stock}"><small>Vuoto = sempre disponibile, 0 = esaurito</small></label>
+          <label>Codice articolo <input name="sku" value="${p.sku}" maxlength="40" placeholder="Automatico"></label><label>Codice a barre (EAN) <input name="barcode" value="${p.barcode}" maxlength="20" inputmode="numeric"></label></div>`)}
+      </div><div class="stack">
+        ${panel('Sul sito', html`${toggle('published', 'Visibile', p.published, 'I clienti lo trovano nel negozio')}${toggle('featured', 'In evidenza', p.featured, 'In home compaiono i 6 modificati più di recente')}`)}
+        ${panel('Foto', html`${p.image ? html`<img class="current" src="${p.image}" alt="Foto attuale">` : ''}<label>${p.image ? 'Cambia foto' : 'Aggiungi una foto'} <input type="file" name="photo" accept="image/jpeg,image/png,image/webp"><small>JPG, PNG o WebP, massimo 4 MB</small></label>
+          ${p.image ? html`<label class="check"><input type="checkbox" name="remove_photo" value="1"> Togli la foto attuale</label>` : ''}`)}
+        ${panel('Categorie', html`<div class="cats">${tree.map(group)}</div>`, 'Dove lo trova il cliente.')}
+      </div></div>${saveBar(p.id ? 'Salva prodotto' : 'Crea prodotto')}</form>
+      ${p.id ? html`<form class="away" method="post" action="/admin/prodotti/${p.id}/elimina" data-confirm="Eliminare definitivamente questo prodotto?"><button class="danger">Elimina prodotto</button><small>Per toglierlo solo dal sito, spegni “Visibile”.</small></form>` : ''}` });
   };
   r.get('/prodotti/nuovo', (req, res) => productForm(req, res, { name: '', sku: '', barcode: '', brand: '', format: '', description: '', price_cents: null, sale_cents: null, vat_rate: null, stock: null, image: '', published: true, featured: false }));
   r.get('/prodotti/:id', async (req, res) => {
@@ -229,16 +268,16 @@ export function adminRouter(db) {
 
   // ---- prezzi ----
   const pricesPage = async (req, res, { error, typed = {} } = {}) => {
-    const { items, filter, pager, back } = await findProducts(req);
+    const { items, filter, pager, back, none } = await findProducts(req);
     if (error) res.status(422);
     const v = (k, d) => typed[k] ?? d;
-    send(req, res, { title: 'Prezzi', error, body: html`${filter}<form method="post" action="/admin/prezzi?${back}"><input type="hidden" name="back" value="${back}">
-      <div class="scroll"><table><thead><tr><th>Prodotto</th><th>Codice</th><th>Prezzo €</th><th>Offerta €</th><th>IVA</th></tr></thead><tbody>
-      ${items.map((p) => html`<tr><td><a href="/admin/prodotti/${p.id}">${p.name}</a></td><td class="sku">${p.sku}</td>
-        <td><input class="num" name="price_${p.id}" value="${v(`price_${p.id}`, moneyInput(p.price_cents))}" inputmode="decimal" aria-label="Prezzo di ${p.name}"></td>
-        <td><input class="num" name="sale_${p.id}" value="${v(`sale_${p.id}`, moneyInput(p.sale_cents))}" inputmode="decimal" aria-label="Offerta di ${p.name}"></td>
-        <td><select name="vat_${p.id}" aria-label="IVA di ${p.name}"><option value="">–</option>${VAT.map((x) => html`<option value="${x}" ${v(`vat_${p.id}`, String(p.vat_rate ?? '')) === String(x) ? html`selected` : ''}>${x}%</option>`)}</select></td></tr>`)}
-      </tbody></table></div><p class="sticky"><button>Salva i prezzi</button></p></form>${pager}` });
+    send(req, res, { title: 'Prodotti', lead: 'Scrivi i prezzi direttamente nella tabella, poi salva tutto insieme.', action: newProduct, tabs: PRODUCT_TABS, error, body: html`${filter}${items.length ? html`<form method="post" action="/admin/prezzi?${back}" data-watch><input type="hidden" name="back" value="${back}">
+      <div class="scroll"><table class="rows edit"><thead><tr><th></th><th>Prodotto</th><th>Prezzo €</th><th>Offerta €</th><th>IVA</th></tr></thead><tbody>
+      ${items.map((p) => html`<tr><td class="pic">${thumb(p)}</td><td class="main">${named(p)}</td>
+        <td data-l="Prezzo €"><input class="num" name="price_${p.id}" value="${v(`price_${p.id}`, moneyInput(p.price_cents))}" inputmode="decimal" aria-label="Prezzo di ${p.name}"></td>
+        <td data-l="Offerta €"><input class="num" name="sale_${p.id}" value="${v(`sale_${p.id}`, moneyInput(p.sale_cents))}" inputmode="decimal" aria-label="Offerta di ${p.name}"></td>
+        <td data-l="IVA"><select class="num" name="vat_${p.id}" aria-label="IVA di ${p.name}"><option value="">–</option>${VAT.map((x) => html`<option value="${x}" ${v(`vat_${p.id}`, String(p.vat_rate ?? '')) === String(x) ? html`selected` : ''}>${x}%</option>`)}</select></td></tr>`)}
+      </tbody></table></div>${saveBar('Salva i prezzi')}</form>${pager}` : none}` });
   };
   r.get('/prezzi', (req, res) => pricesPage(req, res));
   r.post('/prezzi', async (req, res) => {
@@ -264,14 +303,14 @@ export function adminRouter(db) {
 
   // ---- catalogazione ----
   r.get('/catalogazione', async (req, res) => {
-    const { items, tree, filter, pager, back } = await findProducts(req);
-    send(req, res, { title: 'Catalogazione', error: req.query.err === '1' ? 'Seleziona almeno un prodotto e, per aggiungere o togliere, una categoria.' : '', body: html`<p>Seleziona i prodotti e scegli cosa fare: assegnare o togliere una categoria, mostrarli o nasconderli, metterli in evidenza.</p>${filter}
-      <form method="post" action="/admin/catalogazione"><input type="hidden" name="back" value="${back}">
-      <div class="filter actions"><label>Azione <select name="action"><option value="add">Aggiungi alla categoria</option><option value="remove">Togli dalla categoria</option><option value="show">Mostra sul sito</option><option value="hide">Nascondi dal sito</option><option value="feature">Metti in evidenza</option><option value="unfeature">Togli dall’evidenza</option></select></label>
-        <label>Categoria <select name="category">${options(tree, null, 'Scegli…')}</select></label><button>Applica ai selezionati</button></div>
-      <div class="scroll"><table><thead><tr><th><input type="checkbox" data-all aria-label="Seleziona tutti"></th><th></th><th>Prodotto</th><th>Codice</th><th>Marca</th><th>Formato</th><th>Categorie</th><th>Giacenza</th><th>Stato</th></tr></thead><tbody>
-      ${items.map((p) => html`<tr><td><input type="checkbox" name="ids" value="${p.id}" aria-label="Seleziona ${p.name}"></td><td>${thumb(p)}</td><td><a href="/admin/prodotti/${p.id}">${p.name}</a></td><td class="sku">${p.sku}</td><td>${p.brand}</td><td>${p.format}</td><td>${p.cats || html`<b class="warn">Nessuna</b>`}</td><td>${stockLabel(p)}</td><td>${p.published ? 'Visibile' : 'Nascosto'}${p.featured ? ', in evidenza' : ''}</td></tr>`)}
-      </tbody></table></div></form>${pager}` });
+    const { items, tree, filter, pager, back, none } = await findProducts(req);
+    send(req, res, { title: 'Prodotti', lead: 'Spunta più prodotti e sistemali in un colpo solo.', action: newProduct, tabs: PRODUCT_TABS, error: req.query.err === '1' ? 'Seleziona almeno un prodotto e, per aggiungere o togliere, una categoria.' : '', body: html`${filter}
+      ${items.length ? html`<form method="post" action="/admin/catalogazione" data-bulk><input type="hidden" name="back" value="${back}">
+      <div class="bulk"><b data-count>Ai prodotti spuntati</b><label>Cosa fare <select name="action"><option value="add">Aggiungi alla categoria</option><option value="remove">Togli dalla categoria</option><option value="show">Mostra sul sito</option><option value="hide">Nascondi dal sito</option><option value="feature">Metti in evidenza</option><option value="unfeature">Togli dall’evidenza</option></select></label>
+        <label data-cat>Quale categoria <select name="category">${options(tree, null, 'Scegli…')}</select></label><button>Applica</button></div>
+      <div class="scroll"><table class="rows pick"><thead><tr><th><input type="checkbox" data-all aria-label="Seleziona tutti"></th><th></th><th>Prodotto</th><th>Marca e formato</th><th>Categorie</th><th>Sul sito</th></tr></thead><tbody>
+      ${items.map((p) => html`<tr><td class="tick"><input type="checkbox" name="ids" value="${p.id}" aria-label="Seleziona ${p.name}"></td><td class="pic">${thumb(p)}</td><td class="main">${named(p)}</td><td data-l="Marca e formato">${[p.brand, p.format].filter(Boolean).join(', ') || '–'}</td><td data-l="Categorie">${p.cats || badge('Nessuna', 'bad')}</td><td data-l="Sul sito">${shown(p)}</td></tr>`)}
+      </tbody></table></div></form>${pager}` : none}` });
   });
   r.post('/catalogazione', async (req, res) => {
     const ids = list(req.body.ids).map(toInt).filter((n) => n !== null);
@@ -293,26 +332,29 @@ export function adminRouter(db) {
   });
 
   // ---- categorie ----
-  const categoryForm = (tree, c = {}) => html`<form method="post" action="/admin/categorie/${c.id ?? 'nuova'}" class="card">
-    <label>Nome * <input name="name" value="${c.name}" maxlength="100" required></label>
-    <label>Dentro a <select name="parent"><option value="">Categoria principale</option>${tree.filter((t) => t.id !== c.id).map((t) => html`<option value="${t.id}" ${c.parent_id === t.id ? html`selected` : ''}>${t.name}</option>`)}</select></label>
-    <label>Descrizione <textarea name="description" rows="3" maxlength="1000">${c.description}</textarea></label>
-    <label>Ordine nel menu <input type="number" name="position" min="0" max="99999" value="${c.position ?? ''}"><small>Numeri più bassi compaiono prima</small></label>
-    <button>${c.id ? 'Salva categoria' : 'Crea categoria'}</button></form>`;
-  const categoriesPage = async (req, res, { error, draft } = {}) => {
+  r.get('/categorie', async (req, res) => {
     const tree = await categoryTree(db);
-    const counts = new Map((await db.query('SELECT category_id, count(*)::int AS n FROM product_categories GROUP BY category_id')).map((x) => [x.category_id, x.n]));
-    const row = (c, parent) => html`<tr class="${parent ? 'kid' : ''}"><td><a href="/admin/categorie/${c.id}">${c.name}</a></td><td>${counts.get(c.id) ?? 0}</td><td>${c.position}</td><td><a href="${categoryUrl(c, parent)}" target="_blank" rel="noopener">Vedi</a></td></tr>`;
-    if (error) res.status(422);
-    send(req, res, { title: 'Categorie', error, body: html`<div class="cols"><div class="scroll"><table><thead><tr><th>Categoria</th><th>Prodotti</th><th>Ordine</th><th></th></tr></thead><tbody>
-      ${tree.map((c) => html`${row(c)}${c.children.map((k) => row(k, c))}`)}</tbody></table></div><div><h2>Nuova categoria</h2>${categoryForm(tree, draft)}</div></div>` });
-  };
+    const counts = new Map((await db.query(`SELECT c.id, count(DISTINCT pc.product_id)::int AS n FROM categories c JOIN categories k ON k.id = c.id OR k.parent_id = c.id
+      JOIN product_categories pc ON pc.category_id = k.id GROUP BY c.id`)).map((x) => [x.id, x.n]));
+    const line = (c) => html`<a href="/admin/categorie/${c.id}">${c.name}</a><small>${counts.get(c.id) ?? 0}</small>`;
+    send(req, res, { title: 'Categorie', lead: 'Gli scaffali del negozio. Il numero dice quanti prodotti contengono.', action: html`<a class="btn" href="/admin/categorie/nuova">Nuova categoria</a>`,
+      body: html`<div class="shelves">${tree.map((c) => html`<section class="shelf"><h2>${line(c)}</h2>${c.children.length ? html`<ul>${c.children.map((k) => html`<li>${line(k)}</li>`)}</ul>` : ''}</section>`)}</div>` });
+  });
   const categoryPage = async (req, res, c, error) => {
+    const tree = await categoryTree(db);
+    const parent = tree.find((t) => t.id === c.parent_id);
+    const saved = c.id && (await one('SELECT slug FROM categories WHERE id = $1', [c.id]));
     if (error) res.status(422);
-    send(req, res, { title: c.name || 'Categoria', error, body: html`${categoryForm(await categoryTree(db), c)}
-      <form method="post" action="/admin/categorie/${c.id}/elimina" data-confirm="Eliminare questa categoria? I prodotti restano in catalogo."><button class="danger">Elimina categoria</button></form>` });
+    send(req, res, { title: c.id ? c.name || 'Categoria' : 'Nuova categoria', crumb: ['/admin/categorie', 'Categorie'], error,
+      action: saved ? html`<a class="btn ghost" href="${categoryUrl(saved, parent)}" target="_blank" rel="noopener">Vedi sul sito</a>` : '', body: html`
+      <form method="post" action="/admin/categorie/${c.id ?? 'nuova'}" class="narrow" data-watch>${panel('Dati della categoria', html`
+        <label>Nome * <input name="name" value="${c.name}" maxlength="100" required></label>
+        <label>Si trova dentro <select name="parent"><option value="">Nessuna: è una categoria principale</option>${tree.filter((t) => t.id !== c.id).map((t) => html`<option value="${t.id}" ${c.parent_id === t.id ? html`selected` : ''}>${t.name}</option>`)}</select></label>
+        <label>Descrizione <textarea name="description" rows="3" maxlength="1000">${c.description}</textarea></label>
+        <label>Posizione nel menu <input class="num" type="number" name="position" min="0" max="99999" value="${c.position ?? ''}"><small>I numeri più bassi compaiono prima. Vuoto = in fondo</small></label>`)}${saveBar(c.id ? 'Salva categoria' : 'Crea categoria')}</form>
+      ${c.id ? html`<p><a href="/admin/prodotti?categoria=${c.id}">Vedi i prodotti di questa categoria</a></p><form class="away" method="post" action="/admin/categorie/${c.id}/elimina" data-confirm="Eliminare questa categoria? I prodotti restano in catalogo."><button class="danger">Elimina categoria</button><small>I prodotti restano in catalogo.</small></form>` : ''}` });
   };
-  r.get('/categorie', (req, res) => categoriesPage(req, res));
+  r.get('/categorie/nuova', (req, res) => categoryPage(req, res, {}));
   r.get('/categorie/:id', async (req, res) => categoryPage(req, res, await need('SELECT * FROM categories WHERE id = $1', req.params.id)));
   r.post('/categorie/:id', async (req, res) => {
     const isNew = req.params.id === 'nuova';
@@ -323,7 +365,7 @@ export function adminRouter(db) {
     if (!c.name) error = 'Il nome è obbligatorio';
     else if (c.parent_id !== null && !tree.some((t) => t.id === c.parent_id && t.id !== c.id)) error = 'Categoria superiore non valida';
     else if (c.parent_id !== null && tree.find((t) => t.id === c.id)?.children.length) error = 'Questa categoria contiene sottocategorie: spostale prima di inserirla in un’altra';
-    if (error) return isNew ? categoriesPage(req, res, { error, draft: c }) : categoryPage(req, res, c, error);
+    if (error) return categoryPage(req, res, c, error);
     const position = c.position ?? old?.position ?? (await one('SELECT COALESCE(max(position), 0) + 10 AS n FROM categories')).n;
     if (old) await db.query('UPDATE categories SET name = $1, description = $2, parent_id = $3, position = $4 WHERE id = $5', [c.name, c.description, c.parent_id, position, old.id]);
     else await db.query('INSERT INTO categories (name, description, parent_id, position, slug) VALUES ($1, $2, $3, $4, $5)', [c.name, c.description, c.parent_id, position, await uniqueSlug(db.query, 'categories', slugify(c.name))]);
@@ -347,8 +389,8 @@ export function adminRouter(db) {
       ORDER BY c.updated_at DESC, c.id, p.name`);
     const carts = new Map();
     for (const l of lines) { if (!carts.has(l.id)) carts.set(l.id, { ...l, items: [], total: 0 }); const c = carts.get(l.id); c.items.push(l); c.total += (l.unit ?? 0) * l.quantity; }
-    send(req, res, { title: 'Carrelli aperti', body: html`<p>Carrelli non ancora diventati ordini.</p>${carts.size ? html`<div class="scroll"><table><thead><tr><th>Cliente</th><th>Articoli</th><th>Totale</th><th>Aggiornato</th></tr></thead><tbody>
-      ${[...carts.values()].map((c) => html`<tr><td>${c.customer_id ? html`<a href="/admin/clienti/${c.customer_id}">${c.first_name} ${c.last_name}</a>` : 'Ospite'}</td><td>${c.items.map((i) => html`<div>${i.quantity} × ${i.name}</div>`)}</td><td>${money(c.total)}</td><td>${c.updated}</td></tr>`)}</tbody></table></div>` : html`<p>Nessun carrello aperto al momento.</p>`}` });
+    send(req, res, { title: 'Carrelli lasciati', lead: 'Articoli messi nel carrello ma non ancora ordinati.', body: carts.size ? html`<div class="scroll"><table class="rows"><thead><tr><th>Cliente</th><th>Articoli</th><th>Totale</th><th>Ultima modifica</th></tr></thead><tbody>
+      ${[...carts.values()].map((c) => html`<tr><td class="main">${c.customer_id ? html`<a href="/admin/clienti/${c.customer_id}">${c.first_name} ${c.last_name}</a>` : 'Ospite'}</td><td data-l="Articoli"><div>${c.items.map((i) => html`<div>${i.quantity} × ${i.name}</div>`)}</div></td><td data-l="Totale" class="nowrap"><b>${money(c.total)}</b></td><td data-l="Ultima modifica">${c.updated}</td></tr>`)}</tbody></table></div>` : empty('Nessun carrello in sospeso', 'Quando un cliente mette qualcosa nel carrello lo vedi qui.') });
   });
 
   // ---- clienti ----
@@ -356,8 +398,8 @@ export function adminRouter(db) {
     const q = text(req.query.q, 80);
     const rows = await db.query(`SELECT id, first_name, last_name, company, email, phone, city, to_char(created_at, 'DD/MM/YYYY') AS created FROM customers
       WHERE $1 = '' OR (first_name || ' ' || last_name || ' ' || company || ' ' || email) ILIKE '%' || $2 || '%' ORDER BY id DESC LIMIT 200`, [q, q.replace(/[\\%_]/g, '\\$&')]);
-    send(req, res, { title: 'Clienti', body: html`<form class="filter"><label>Cerca <input type="search" name="q" value="${q}" placeholder="nome, azienda, email"></label><button class="ghost">Cerca</button></form>
-      ${rows.length ? html`<div class="scroll"><table><thead><tr><th>Cliente</th><th>Email</th><th>Telefono</th><th>Città</th><th>Registrato</th></tr></thead><tbody>${rows.map((c) => html`<tr><td><a href="/admin/clienti/${c.id}">${c.last_name} ${c.first_name}</a>${c.company ? html`<br>${c.company}` : ''}</td><td>${c.email}</td><td>${c.phone}</td><td>${c.city}</td><td>${c.created}</td></tr>`)}</tbody></table></div>` : html`<p>Nessun cliente trovato.</p>`}` });
+    send(req, res, { title: 'Clienti', lead: 'Le persone che si sono registrate sul sito.', body: html`<form class="filter"><label class="grow">Cerca <input type="search" name="q" value="${q}" placeholder="Nome, azienda o email"></label><button class="ghost">Cerca</button>${q ? html`<a class="reset" href="?">Togli i filtri</a>` : ''}</form>
+      ${rows.length ? html`<div class="scroll"><table class="rows"><thead><tr><th>Cliente</th><th>Email</th><th>Telefono</th><th>Città</th><th>Registrato</th></tr></thead><tbody>${rows.map((c) => html`<tr><td class="main"><a href="/admin/clienti/${c.id}">${c.last_name} ${c.first_name}</a>${c.company ? html`<small>${c.company}</small>` : ''}</td><td data-l="Email">${c.email}</td><td data-l="Telefono">${c.phone}</td><td data-l="Città">${c.city}</td><td data-l="Registrato">${c.created}</td></tr>`)}</tbody></table></div>` : q ? empty('Nessun cliente trovato', 'Prova con un altro nome o indirizzo email.') : empty('Ancora nessun cliente registrato', 'Chi compra senza registrarsi compare solo negli ordini.')}` });
   });
   r.get('/clienti/:id', async (req, res) => {
     const c = await need(`SELECT *, to_char(birth_date, 'DD/MM/YYYY') AS birth, to_char(created_at, 'DD/MM/YYYY') AS created, to_char(marketing_at, 'DD/MM/YYYY') AS marketing FROM customers WHERE id = $1`, req.params.id);
@@ -366,8 +408,11 @@ export function adminRouter(db) {
       ['Consegna', `${c.address} ${c.street_no}${c.address_extra ? `, ${c.address_extra}` : ''}, ${c.zip} ${c.city} (${c.province}), ${c.country}`], ['Note consegna', c.delivery_notes],
       ['Fatturazione', c.bill_address ? `${c.bill_address} ${c.bill_street_no}, ${c.bill_zip} ${c.bill_city} (${c.bill_province}), ${c.bill_country}` : 'Uguale alla consegna'],
       ['Consenso promozioni', c.marketing ? `Sì, dal ${c.marketing}` : 'No'], ['Registrato il', c.created]];
-    send(req, res, { title: `${c.first_name} ${c.last_name}`, body: html`<dl class="card details">${rows.filter(([, v]) => v).map(([k, v]) => html`<dt>${k}</dt><dd>${v}</dd>`)}</dl>
-      <form method="post" action="/admin/clienti/${c.id}/elimina" data-confirm="Eliminare definitivamente questo cliente e tutti i suoi dati?"><button class="danger">Elimina cliente</button></form>` });
+    const orders = await db.query(`SELECT ${ORDER_COLUMNS} FROM orders WHERE customer_id = $1 ORDER BY id DESC LIMIT 50`, [c.id]);
+    send(req, res, { title: `${c.first_name} ${c.last_name}`, crumb: ['/admin/clienti', 'Clienti'], action: html`<a class="btn ghost" href="mailto:${c.email}">Scrivi un’email</a>`, body: html`<div class="halves">
+      ${panel('Dati', html`<dl class="details">${rows.filter(([, v]) => v).map(([k, v]) => html`<dt>${k}</dt><dd>${v}</dd>`)}</dl>`)}
+      ${panel('Ordini', orders.length ? html`<ul class="recent">${orders.map((o) => html`<li><a href="/admin/ordini/${o.id}">${orderNumber(o)}</a><b>${money(o.total_cents)}</b><small>${o.created}</small><span>${statusBadge(o)}${paidBadge(o)}</span></li>`)}</ul>` : html`<p class="muted">Non ha ancora ordinato.</p>`)}</div>
+      <form class="away" method="post" action="/admin/clienti/${c.id}/elimina" data-confirm="Eliminare definitivamente questo cliente e tutti i suoi dati?"><button class="danger">Elimina cliente</button><small>I suoi ordini restano in archivio.</small></form>` });
   });
   r.post('/clienti/:id/elimina', async (req, res) => {
     const c = await need('SELECT id FROM customers WHERE id = $1', req.params.id);
@@ -378,8 +423,8 @@ export function adminRouter(db) {
   // ---- messaggi ----
   r.get('/messaggi', async (req, res) => {
     const rows = await db.query(`SELECT *, to_char(created_at AT TIME ZONE 'Europe/Rome', 'DD/MM/YYYY HH24:MI') AS at FROM messages ORDER BY read, id DESC LIMIT 200`);
-    send(req, res, { title: 'Messaggi', body: rows.length ? rows.map((m) => html`<article class="card msg ${m.read ? 'read' : ''}"><h2>${m.name}</h2><p><a href="mailto:${m.email}">${m.email}</a>, ${m.at}</p><p class="pre">${m.body}</p>
-      <div class="inline">${m.read ? '' : html`<form method="post" action="/admin/messaggi/${m.id}/letto"><button class="ghost">Segna come letto</button></form>`}<form method="post" action="/admin/messaggi/${m.id}/elimina" data-confirm="Eliminare questo messaggio?"><button class="danger">Elimina</button></form></div></article>`) : html`<p>Nessun messaggio ricevuto.</p>` });
+    send(req, res, { title: 'Messaggi', lead: 'Quello che i clienti scrivono dalla pagina Contatti.', body: rows.length ? html`<div class="stack narrow">${rows.map((m) => html`<article class="card msg ${m.read ? 'read' : ''}"><header><h2>${m.name}</h2>${m.read ? '' : badge('Nuovo', 'gold')}<small>${m.at}</small></header><p class="pre">${m.body}</p>
+      <div class="inline"><a class="btn" href="mailto:${m.email}">Rispondi a ${m.email}</a>${m.read ? '' : html`<form method="post" action="/admin/messaggi/${m.id}/letto"><button class="ghost">Segna come letto</button></form>`}<form method="post" action="/admin/messaggi/${m.id}/elimina" data-confirm="Eliminare questo messaggio?"><button class="danger">Elimina</button></form></div></article>`)}</div>` : empty('Nessun messaggio', 'Quando un cliente vi scrive dal sito lo leggi qui.') });
   });
   r.post('/messaggi/:id/letto', async (req, res) => { await db.query('UPDATE messages SET read = TRUE WHERE id = $1', [toInt(req.params.id)]); res.redirect(303, '/admin/messaggi'); });
   r.post('/messaggi/:id/elimina', async (req, res) => { await db.query('DELETE FROM messages WHERE id = $1', [toInt(req.params.id)]); res.redirect(303, '/admin/messaggi?ok=eliminato'); });
@@ -387,10 +432,10 @@ export function adminRouter(db) {
   // ---- password amministratore ----
   const accountPage = (req, res, error) => {
     if (error) res.status(422);
-    send(req, res, { title: 'Accesso', error, body: html`<form method="post" action="/admin/account" class="card"><h2>Cambia password</h2>
+    send(req, res, { title: 'Password', lead: 'Cambiandola, gli altri dispositivi vengono scollegati.', error, body: html`<form method="post" action="/admin/account" class="narrow">${panel('Cambia password', html`
       <label>Password attuale <input type="password" name="current" autocomplete="current-password" required></label>
-      <label>Nuova password (almeno 12 caratteri) <input type="password" name="password" minlength="12" autocomplete="new-password" required></label>
-      <label>Ripeti la nuova password <input type="password" name="password2" minlength="12" autocomplete="new-password" required></label><button>Aggiorna password</button></form>` });
+      <label>Nuova password <input type="password" name="password" minlength="12" autocomplete="new-password" required><small>Almeno 12 caratteri</small></label>
+      <label>Ripeti la nuova password <input type="password" name="password2" minlength="12" autocomplete="new-password" required></label><button>Aggiorna password</button>`)}</form>` });
   };
   r.get('/account', (req, res) => accountPage(req, res));
   r.post('/account', async (req, res) => {

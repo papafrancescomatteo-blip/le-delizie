@@ -1,7 +1,7 @@
 // Menu su telefono
 const burger = document.querySelector('.burger');
 burger?.addEventListener('click', () => {
-  const open = document.querySelector('.top').classList.toggle('open');
+  const open = burger.closest('header').classList.toggle('open');
   burger.setAttribute('aria-expanded', String(open));
 });
 
@@ -54,3 +54,28 @@ const all = document.querySelector('[data-all]');
 all?.addEventListener('change', () => {
   for (const box of document.querySelectorAll('input[name="ids"]')) box.checked = all.checked;
 });
+
+// Amministrazione: la scelta della categoria filtra subito
+for (const form of document.querySelectorAll('form[data-auto]')) {
+  form.querySelector('select')?.addEventListener('change', () => form.requestSubmit());
+}
+
+// Amministrazione: avviso finché ci sono modifiche non salvate
+for (const form of document.querySelectorAll('form[data-watch]')) {
+  const note = form.querySelector('[data-dirty]');
+  const mark = () => { note.hidden = false; };
+  form.addEventListener('input', mark);
+  form.addEventListener('change', mark);
+}
+
+// Catalogazione: quanti prodotti sono spuntati, e la categoria solo quando serve
+const bulk = document.querySelector('form[data-bulk]');
+if (bulk) {
+  const sync = () => {
+    const n = bulk.querySelectorAll('input[name="ids"]:checked').length;
+    bulk.querySelector('[data-count]').textContent = n === 1 ? '1 prodotto spuntato' : `${n} prodotti spuntati`;
+    bulk.querySelector('[data-cat]').hidden = !['add', 'remove'].includes(bulk.elements.action.value);
+  };
+  bulk.addEventListener('change', sync);
+  sync();
+}
