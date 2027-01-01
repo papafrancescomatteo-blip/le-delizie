@@ -181,6 +181,28 @@ label > input:not([type=checkbox], [type=radio]), label > textarea { margin-top:
 .error { margin: 0 0 24px; padding: 14px 20px; background: #fbe9e7; border-left: 5px solid var(--rosso); color: #7a1711; }
 .error p, .error ul { margin: 0; }
 
+/* scelte in cassa e pagina ordine */
+.choices { grid-template-columns: 1fr; gap: 10px; }
+.choice { display: flex; align-items: flex-start; gap: 14px; padding: 16px 18px; border: 1.5px solid var(--riga); border-radius: 5px; cursor: pointer; }
+.choice:has(:checked) { border-color: var(--cotto); background: var(--intonaco); }
+.choice input { flex: none; margin-top: 5px; }
+.choice span { flex: 1; }
+.choice small { display: block; color: var(--tenue); }
+.choice strong { white-space: nowrap; }
+[hidden] { display: none !important; }
+.recap h2 { margin: 30px 0 8px; font-size: 1.35rem; }
+.recap > h2:first-child { margin-top: 0; }
+.recap p { margin: 0 0 12px; }
+.recap form { margin-top: 28px; }
+.summary form .small { margin-top: 12px; }
+.state { display: inline-block; padding: 5px 14px; background: var(--lampada); color: var(--legno); font-weight: 600; }
+.bank { display: grid; grid-template-columns: auto 1fr; gap: 8px 22px; margin: 0 0 16px; padding: 18px 20px; background: var(--intonaco); }
+.bank dt { color: var(--tenue); }
+.bank dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+.list { width: 100%; border-collapse: collapse; }
+.list th, .list td { padding: 12px 16px 12px 0; border-bottom: 1px solid var(--riga); text-align: left; }
+.box + .box, .box:has(.list) { margin-bottom: 44px; }
+
 /* pagine informative */
 .about { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: clamp(28px, 6vw, 96px); align-items: center; }
 .about img { display: block; width: 100%; max-height: 640px; object-fit: cover; }

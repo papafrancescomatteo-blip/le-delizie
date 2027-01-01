@@ -69,7 +69,7 @@ test('ogni categoria mostra almeno un articolo e le foto esistono', async () => 
 
 test('le pagine pubbliche rispondono', async () => {
   const c = client();
-  for (const p of ['/shop/', '/shop/prodotti/', '/shop/prodotti/?pagina=99', '/shop/prodotti/?s=%25', '/shop/my-account/', '/shop/chi-siamo/', '/shop/contatti-2/', '/shop/cart/', '/shop/privacy/', '/salute', '/static/style.css', '/static/fonts/young/young-serif-latin-400-normal.woff2']) {
+  for (const p of ['/shop/', '/shop/prodotti/', '/shop/prodotti/?pagina=99', '/shop/prodotti/?s=%25', '/shop/my-account/', '/shop/chi-siamo/', '/shop/contatti-2/', '/shop/cart/', '/shop/privacy/', '/shop/condizioni/', '/salute', '/static/style.css', '/static/fonts/young/young-serif-latin-400-normal.woff2']) {
     assert.equal((await c.get(p)).status, 200, p);
   }
   assert.equal((await c.get('/shop/shop/inesistente/')).status, 404);
@@ -78,7 +78,7 @@ test('le pagine pubbliche rispondono', async () => {
 
 test('l’area amministrativa è chiusa a chi non ha accesso', async () => {
   const c = client();
-  for (const p of ['/admin', '/admin/prodotti', '/admin/prezzi', '/admin/categorie', '/admin/catalogazione', '/admin/cassa', '/admin/clienti', '/admin/messaggi', '/admin/account']) {
+  for (const p of ['/admin', '/admin/prodotti', '/admin/prezzi', '/admin/categorie', '/admin/catalogazione', '/admin/cassa', '/admin/ordini', '/admin/ordini/1', '/admin/spedizioni', '/admin/pagamenti', '/admin/clienti', '/admin/messaggi', '/admin/account']) {
     assert.equal((await c.get(p)).location, '/admin/login', p);
   }
   const before = await one('SELECT count(*)::int AS n FROM products');
@@ -102,8 +102,7 @@ test('registrazione, carrello da ospite conservato, cassa', async () => {
   assert.match((await c.post('/shop/my-account/register', reg)).location, /benvenuto/);
   assert.match((await c.get('/shop/cart/')).body, /15,80.€/);
   const cassa = (await c.get('/shop/checkout/')).body;
-  assert.match(cassa, /Via Prova 1/);
-  assert.match(cassa, /<button disabled>Paga online/);
+  assert.match(cassa, /non ancora aperti/, 'ordini chiusi finché l’amministratore non li apre');
   assert.equal((await client().post('/shop/my-account/register', reg)).status, 422, 'email già usata');
   const again = client();
   assert.equal((await again.post('/shop/my-account/login', { email: 'anna@example.test', password: 'password-lunga' })).status, 303);
@@ -150,7 +149,7 @@ test('admin: prodotto con foto, prezzo, giacenza, eliminazione', async () => {
   assert.equal((await a.get(p.image)).status, 404, 'foto eliminata col prodotto');
 });
 
-test('admin: categorie e cassa', async () => {
+test('admin: categorie', async () => {
   const a = await admin();
   const parent = await one(`SELECT id FROM categories WHERE slug = 'pasta'`);
   assert.equal((await a.post(`/admin/categorie/${parent.id}/elimina`, {})).status, 422);
@@ -161,20 +160,13 @@ test('admin: categorie e cassa', async () => {
   assert.match((await client().get('/shop/categoria-prodotto/pasta/pasta-fresca/')).body, /class="products"/);
   await a.post(`/admin/categorie/${c.id}/elimina`, {});
   assert.ok(await one('SELECT 1 FROM products WHERE id = 1'), 'il prodotto resta');
-  await a.post('/admin/cassa', { shipping: '7,90', free_over: '50', checkout_note: '' });
-  const s = client();
-  const p = await one(`SELECT id FROM products WHERE price_cents = 200`);
-  await s.post('/shop/cart/add', { product: p.id });
-  assert.match((await s.get('/shop/checkout/')).body, /9,90.€/);
-  await s.post('/shop/cart/update', { [`q_${p.id}`]: 30 });
-  assert.match((await s.get('/shop/checkout/')).body, /Gratuita/);
 });
 
 test('tutte le pagine admin si aprono e il modulo contatti arriva', async () => {
   assert.match((await client().post('/shop/contatti-2/', { name: 'Luca', email: 'luca@example.test', body: 'Ciao' })).location, /inviato=1/);
   const a = await admin();
   assert.match((await a.get('/admin/messaggi')).body, /luca@example\.test/);
-  for (const p of ['/admin', '/admin/prodotti', '/admin/prodotti/nuovo', '/admin/prodotti/1', '/admin/prezzi', '/admin/prezzi?stato=senza-prezzo', '/admin/categorie', '/admin/categorie/1', '/admin/catalogazione?categoria=2&q=caff', '/admin/cassa', '/admin/clienti', '/admin/clienti?q=anna', '/admin/clienti/1', '/admin/account']) {
+  for (const p of ['/admin', '/admin/prodotti', '/admin/prodotti/nuovo', '/admin/prodotti/1', '/admin/prezzi', '/admin/prezzi?stato=senza-prezzo', '/admin/categorie', '/admin/categorie/1', '/admin/catalogazione?categoria=2&q=caff', '/admin/cassa', '/admin/ordini', '/admin/ordini?stato=ricevuto&pagamento=da-pagare&q=DLZ-1001', '/admin/spedizioni', '/admin/spedizioni/1', '/admin/pagamenti', '/admin/clienti', '/admin/clienti?q=anna', '/admin/clienti/1', '/admin/account']) {
     assert.equal((await a.get(p)).status, 200, p);
   }
 });

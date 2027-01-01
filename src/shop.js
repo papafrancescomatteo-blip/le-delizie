@@ -4,6 +4,7 @@ import { shopPage, categoryUrl, productUrl, photo, priceTag } from './layout.js'
 import { hashPassword, checkPassword, startSession, sessionUserId, endSession, limiter, newToken, hashToken,
   readCookies, cookieOptions } from './auth.js';
 import { FIELDS, readProfile, profileForm } from './profile.js';
+import { addCheckout, customerOrders } from './checkout.js';
 
 const PER_PAGE = 12;
 const CART = 'dlz_carrello';
@@ -16,10 +17,6 @@ export async function categoryTree(db) {
   for (const c of rows) if (c.parent_id) byId.get(c.parent_id)?.children.push(c);
   return top;
 }
-export async function getSettings(db) {
-  return Object.fromEntries((await db.query('SELECT key, value FROM settings')).map((r) => [r.key, r.value]));
-}
-
 export function shopRouter(db) {
   const r = Router();
   const loginLimit = limiter(8, 15 * 60_000);
@@ -223,27 +220,7 @@ export function shopRouter(db) {
         <p>Totale articoli <strong>${money(cart.total)}</strong></p><a class="btn" href="/shop/checkout/">Vai alla cassa</a></div></form>`}` });
   });
 
-  // ---- cassa (pagamento online non ancora attivo) ----
-  r.get('/checkout', async (req, res) => {
-    const cart = await loadCart(req);
-    if (!cart.items.length) return res.redirect(303, '/shop/cart/');
-    const s = await getSettings(db);
-    const [c] = req.customerId ? await db.query('SELECT * FROM customers WHERE id = $1', [req.customerId]) : [];
-    const ship = toInt(s.shipping_cents);
-    const freeOver = toInt(s.free_over_cents);
-    const cost = ship === null ? null : freeOver !== null && cart.total >= freeOver ? 0 : ship;
-    const blocked = cart.items.some((i) => !i.ok);
-    await send(req, res, { title: 'Cassa', body: html`<h1>Cassa</h1><div class="checkout">
-      <section><h2>I tuoi dati</h2>${c ? html`<p>${c.first_name} ${c.last_name}${c.company ? html`<br>${c.company}` : ''}<br>${c.address} ${c.street_no}${c.address_extra ? html`, ${c.address_extra}` : ''}<br>${c.zip} ${c.city} (${c.province}), ${c.country}<br>Tel. ${c.phone}<br>${c.email}</p><p><a href="/shop/my-account/">Modifica i dati</a></p>`
-        : html`<p>Accedi o registrati: i tuoi dati di consegna e fatturazione verranno compilati da soli.</p><p><a class="btn" href="/shop/my-account/">Accedi o registrati</a></p>`}
-      ${s.checkout_note ? html`<h2>Informazioni</h2><p class="pre">${s.checkout_note}</p>` : ''}</section>
-      <section class="summary"><h2>Il tuo ordine</h2><ul>${cart.items.map((i) => html`<li><span>${i.quantity} × ${i.name}</span><span>${canBuy(i) ? money(effective(i) * i.quantity) : 'Non disponibile'}</span></li>`)}
-        <li><span>Spedizione</span><span>${cost === null ? 'Da definire' : cost === 0 ? 'Gratuita' : money(cost)}</span></li>
-        <li class="tot"><span>Totale${cost === null ? ' articoli' : ''}</span><span>${money(cart.total + (cost ?? 0))}</span></li></ul>
-        ${blocked ? html`<p class="out">Alcuni articoli non sono più disponibili nella quantità scelta. <a href="/shop/cart/">Correggi il carrello</a></p>` : ''}
-        <button disabled>Paga online</button>
-        <p>Il pagamento online sarà attivo prossimamente. Per ordinare adesso chiamaci allo <a href="tel:+390664003490">06.64003490</a> o scrivici dalla pagina <a href="/shop/contatti-2/">Contatti</a>.</p></section></div>` });
-  });
+  addCheckout(r, { db, send, loadCart });
 
   // ---- account ----
   const accountPage = (req, res, { login = {}, reg = {}, errors = [], loginError, status = 200 } = {}) => {
@@ -266,7 +243,7 @@ export function shopRouter(db) {
     const [c] = await db.query(`SELECT *, to_char(birth_date, 'YYYY-MM-DD') AS birth_date FROM customers WHERE id = $1`, [req.customerId]);
     if (errors.length) res.status(422);
     await send(req, res, { title: 'Mio account', notice: req.query.ok === '1' ? 'Dati aggiornati.' : req.query.ok === 'benvenuto' ? 'Registrazione completata, benvenuto!' : '', body: html`
-      <h1>Mio account</h1><div class="hello"><p>Ciao ${c.first_name}, sei collegato come ${c.email}.</p><form method="post" action="/shop/my-account/logout"><button class="ghost">Esci</button></form></div>
+      <h1>Mio account</h1><div class="hello"><p>Ciao ${c.first_name}, sei collegato come ${c.email}.</p><form method="post" action="/shop/my-account/logout"><button class="ghost">Esci</button></form></div>${await customerOrders(db, c.id)}
       <section class="box"><h2>I tuoi dati</h2>${errors.length ? html`<div class="error" role="alert"><ul>${errors.map((e) => html`<li>${e}</li>`)}</ul></div>` : ''}
       <form method="post" action="/shop/my-account/profile" data-profile>${profileForm(data ?? { ...c, marketing: c.marketing_at ? '1' : '' }, false)}<button>Salva i dati</button></form></section>` });
   };
@@ -353,7 +330,7 @@ export function shopRouter(db) {
 
   r.get('/privacy', (req, res) => send(req, res, { title: 'Privacy e cookie', body: html`<div class="prose"><h1>Privacy e cookie</h1>
     <p><strong>Titolare del trattamento:</strong> Delizie snc di Federico Gasbarra e Mauro Massimi, Via dei Banchi Vecchi 33/34, Roma, <a href="mailto:info@deliziesnc.it">info@deliziesnc.it</a>.</p>
-    <h2>Quali dati raccogliamo</h2><p>Con la registrazione: dati anagrafici, contatti, indirizzi e dati di fatturazione, per gestire l’account, la consegna e i documenti fiscali. La data di nascita serve a verificare la maggiore età, richiesta per gli alcolici. Dal modulo contatti: nome, email e messaggio, per risponderti.</p>
+    <h2>Quali dati raccogliamo</h2><p>Con la registrazione: dati anagrafici, contatti, indirizzi e dati di fatturazione, per gestire l’account, la consegna e i documenti fiscali. Con un ordine: gli stessi dati di contatto, consegna e fattura, gli articoli acquistati e il metodo di pagamento, per evadere l’ordine e rispettare gli obblighi fiscali. La data di nascita serve a verificare la maggiore età, richiesta per gli alcolici. Dal modulo contatti: nome, email e messaggio, per risponderti.</p>
     <p>Le comunicazioni promozionali richiedono un consenso separato e facoltativo, che puoi togliere in ogni momento dal tuo account.</p>
     <h2>I tuoi diritti</h2><p>Puoi chiedere accesso, correzione, cancellazione, limitazione e copia dei tuoi dati, oppure opporti al trattamento, scrivendo al titolare. Puoi inoltre rivolgerti al Garante per la protezione dei dati personali.</p>
     <h2>Cookie</h2><p>Il sito usa solo cookie tecnici necessari: uno per il carrello e uno per l’accesso. Nessun cookie di profilazione.</p></div>` }));

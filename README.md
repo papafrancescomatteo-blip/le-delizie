@@ -26,12 +26,15 @@ Il database gratuito di Render ha una scadenza: per il sito vero scegli un piano
 - **Prodotti**: scheda completa con foto, codice, EAN, marca, formato, giacenza
 - **Prezzi**: prezzo, offerta e IVA modificabili in elenco
 - **Categorie**: categorie e sottocategorie, ordine nel menu
-- **Carrelli e cassa**: carrelli aperti, spedizione, avviso in cassa
+- **Ordini**: stato, pagamento ricevuto, tracciamento, annullamento (rimette gli articoli in giacenza)
+- **Spedizioni**: costi, soglia gratuita, province servite o escluse, ritiro in negozio
+- **Pagamenti**: bonifico (IBAN), contrassegno, pagamento in negozio, apertura degli ordini online
+- **Carrelli**: carrelli non ancora diventati ordini
 - **Clienti**, **Messaggi**, **Accesso** (cambio password)
 
 Le foto caricate stanno nel database, quindi restano dopo ogni nuova pubblicazione.
 
 ## Non ancora attivo
 
-- Pagamento online e ordini: la cassa mostra il riepilogo e i contatti
-- Invio email: recupero password e avvisi per i nuovi messaggi
+- Pagamento con carta
+- Invio email: conferma d’ordine, recupero password e avvisi per ordini e messaggi

@@ -3,7 +3,8 @@ import multer from 'multer';
 import { html, money, moneyInput, parseMoney, slugify, text, toInt, list, effective, HttpError } from './util.js';
 import { adminPage, categoryUrl, productUrl } from './layout.js';
 import { hashPassword, checkPassword, startSession, sessionUserId, endSession, limiter } from './auth.js';
-import { categoryTree, getSettings } from './shop.js';
+import { categoryTree } from './shop.js';
+import { addOrderAdmin } from './admin-orders.js';
 
 const VAT = [4, 5, 10, 22, 0];
 const PER_PAGE = 50;
@@ -73,9 +74,11 @@ export function adminRouter(db) {
       (SELECT count(*)::int FROM products WHERE stock = 0) AS soldout, (SELECT count(*)::int FROM products WHERE price_cents IS NULL) AS noprice,
       (SELECT count(*)::int FROM products p WHERE NOT EXISTS (SELECT 1 FROM product_categories pc WHERE pc.product_id = p.id)) AS nocat,
       (SELECT count(*)::int FROM categories) AS categories, (SELECT count(*)::int FROM customers) AS customers,
-      (SELECT count(DISTINCT cart_id)::int FROM cart_items) AS carts, (SELECT count(*)::int FROM messages WHERE NOT read) AS unread`);
+      (SELECT count(DISTINCT cart_id)::int FROM cart_items) AS carts, (SELECT count(*)::int FROM messages WHERE NOT read) AS unread,
+      (SELECT count(*)::int FROM orders WHERE status = 'ricevuto') AS neworders, (SELECT count(*)::int FROM orders WHERE paid_at IS NULL AND status <> 'annullato') AS unpaid`);
     const tile = (n, label, href) => html`<a class="tile" href="${href}"><b>${n}</b>${label}</a>`;
     send(req, res, { title: 'Riepilogo', body: html`<div class="tiles">
+      ${tile(s.neworders, 'nuovi ordini', '/admin/ordini?stato=ricevuto')}${tile(s.unpaid, 'ordini da pagare', '/admin/ordini?pagamento=da-pagare')}
       ${tile(s.products, 'prodotti', '/admin/prodotti')}${tile(s.categories, 'categorie', '/admin/categorie')}${tile(s.customers, 'clienti registrati', '/admin/clienti')}
       ${tile(s.carts, 'carrelli aperti', '/admin/cassa')}${tile(s.unread, 'messaggi da leggere', '/admin/messaggi')}</div>
       <h2>Da sistemare</h2><div class="tiles">${tile(s.noprice, 'senza prezzo', '/admin/prezzi?stato=senza-prezzo')}${tile(s.soldout, 'esauriti', '/admin/catalogazione?stato=esauriti')}
@@ -333,11 +336,10 @@ export function adminRouter(db) {
     res.redirect(303, '/admin/categorie?ok=eliminato');
   });
 
-  // ---- carrelli e cassa ----
-  const checkoutPage = async (req, res, { error, typed } = {}) => {
-    const s = await getSettings(db);
-    const cents = (k) => moneyInput(toInt(s[k]));
-    const v = typed ?? { shipping: cents('shipping_cents'), free_over: cents('free_over_cents'), checkout_note: s.checkout_note };
+  addOrderAdmin(r, { db, send, need });
+
+  // ---- carrelli ----
+  r.get('/cassa', async (req, res) => {
     const lines = await db.query(`SELECT c.id, to_char(c.updated_at AT TIME ZONE 'Europe/Rome', 'DD/MM/YYYY HH24:MI') AS updated, c.customer_id, u.first_name, u.last_name,
         i.quantity, p.name, COALESCE(p.sale_cents, p.price_cents) AS unit
       FROM (SELECT * FROM carts WHERE id IN (SELECT cart_id FROM cart_items) ORDER BY updated_at DESC LIMIT 100) c
@@ -345,25 +347,8 @@ export function adminRouter(db) {
       ORDER BY c.updated_at DESC, c.id, p.name`);
     const carts = new Map();
     for (const l of lines) { if (!carts.has(l.id)) carts.set(l.id, { ...l, items: [], total: 0 }); const c = carts.get(l.id); c.items.push(l); c.total += (l.unit ?? 0) * l.quantity; }
-    if (error) res.status(422);
-    send(req, res, { title: 'Carrelli e cassa', error, body: html`<div class="cols"><div><h2>Carrelli aperti</h2>${carts.size ? html`<div class="scroll"><table><thead><tr><th>Cliente</th><th>Articoli</th><th>Totale</th><th>Aggiornato</th></tr></thead><tbody>
-      ${[...carts.values()].map((c) => html`<tr><td>${c.customer_id ? html`<a href="/admin/clienti/${c.customer_id}">${c.first_name} ${c.last_name}</a>` : 'Ospite'}</td><td>${c.items.map((i) => html`<div>${i.quantity} × ${i.name}</div>`)}</td><td>${money(c.total)}</td><td>${c.updated}</td></tr>`)}</tbody></table></div>` : html`<p>Nessun carrello aperto al momento.</p>`}</div>
-      <div><h2>Impostazioni cassa</h2><form method="post" action="/admin/cassa" class="card"><label>Costo di spedizione € <input name="shipping" value="${v.shipping}" inputmode="decimal"><small>Vuoto = “da definire”, 0 = gratuita</small></label>
-      <label>Spedizione gratuita da € <input name="free_over" value="${v.free_over}" inputmode="decimal"><small>Vuoto = nessuna soglia</small></label>
-      <label>Avviso mostrato in cassa <textarea name="checkout_note" rows="4" maxlength="1000">${v.checkout_note}</textarea></label><button>Salva impostazioni</button></form>
-      <p class="muted">Il pagamento online non è ancora attivo: in cassa il cliente vede il riepilogo e come contattarvi per ordinare.</p></div></div>` });
-  };
-  r.get('/cassa', (req, res) => checkoutPage(req, res));
-  r.post('/cassa', async (req, res) => {
-    const ship = parseMoney(req.body.shipping);
-    const free = parseMoney(req.body.free_over);
-    if (ship === undefined || free === undefined) return checkoutPage(req, res, { error: 'Importo non valido: usa per esempio 7,90', typed: req.body });
-    await db.tx(async (q) => {
-      for (const [k, v] of [['shipping_cents', ship], ['free_over_cents', free], ['checkout_note', text(req.body.checkout_note, 1000)]]) {
-        await q('INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value', [k, String(v ?? '')]);
-      }
-    });
-    res.redirect(303, '/admin/cassa?ok=salvato');
+    send(req, res, { title: 'Carrelli aperti', body: html`<p>Carrelli non ancora diventati ordini.</p>${carts.size ? html`<div class="scroll"><table><thead><tr><th>Cliente</th><th>Articoli</th><th>Totale</th><th>Aggiornato</th></tr></thead><tbody>
+      ${[...carts.values()].map((c) => html`<tr><td>${c.customer_id ? html`<a href="/admin/clienti/${c.customer_id}">${c.first_name} ${c.last_name}</a>` : 'Ospite'}</td><td>${c.items.map((i) => html`<div>${i.quantity} × ${i.name}</div>`)}</td><td>${money(c.total)}</td><td>${c.updated}</td></tr>`)}</tbody></table></div>` : html`<p>Nessun carrello aperto al momento.</p>`}` });
   });
 
   // ---- clienti ----

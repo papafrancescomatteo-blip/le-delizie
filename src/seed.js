@@ -91,6 +91,15 @@ export async function seed(db, { adminEmail, adminPassword } = {}) {
   }
 
   await db.tx(async (q) => {
+    const [first] = await q(`INSERT INTO settings (key, value) VALUES ('seeded_shipping', '1') ON CONFLICT DO NOTHING RETURNING key`);
+    if (!first) return;
+    // Spedizioni di partenza: il corriere resta spento finché non se ne imposta il costo
+    await q(`INSERT INTO shipping_methods (name, description, price_cents, pickup, active, position) VALUES
+      ('Ritiro in negozio', 'Via dei Banchi Vecchi 33/34, Roma. Ti avvisiamo quando è pronto.', 0, TRUE, TRUE, 10),
+      ('Corriere espresso', '', 0, FALSE, FALSE, 20)`);
+  });
+
+  await db.tx(async (q) => {
     // Il catalogo d'esempio si carica una volta sola: ciò che si cancella dall'area admin non ritorna.
     const [done] = await q(`INSERT INTO settings (key, value) VALUES ('seeded', '1') ON CONFLICT DO NOTHING RETURNING key`);
     if (!done) return;

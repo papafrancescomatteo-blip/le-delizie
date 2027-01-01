@@ -22,6 +22,30 @@ for (const form of document.querySelectorAll('form[data-profile]')) {
   sync();
 }
 
+// Cassa: mostra solo spedizioni, indirizzo e pagamenti adatti alle scelte fatte
+const cassa = document.querySelector('form[data-checkout]');
+if (cassa) {
+  const sync = () => {
+    const province = cassa.elements.province.value;
+    const list = (s) => s.split(' ').filter(Boolean);
+    for (const el of cassa.querySelectorAll('[data-only]')) {
+      const only = list(el.dataset.only);
+      const off = Boolean(province) && ((only.length > 0 && !only.includes(province)) || list(el.dataset.not).includes(province));
+      const radio = el.querySelector('input');
+      el.hidden = off && radio.dataset.pickup !== '1';
+      if (el.hidden) radio.checked = false;
+    }
+    const way = cassa.querySelector('input[name=shipping]:checked');
+    for (const el of cassa.querySelectorAll('[data-for]')) {
+      el.hidden = Boolean(way) && el.dataset.for !== (way.dataset.pickup === '1' ? 'pickup' : 'ship');
+      const radio = el.querySelector('input[type=radio]');
+      if (el.hidden && radio) radio.checked = false;
+    }
+  };
+  cassa.addEventListener('change', sync);
+  sync();
+}
+
 for (const form of document.querySelectorAll('form[data-confirm]')) {
   form.addEventListener('submit', (e) => { if (!window.confirm(form.dataset.confirm)) e.preventDefault(); });
 }

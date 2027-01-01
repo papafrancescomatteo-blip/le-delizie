@@ -58,14 +58,15 @@ export function shopPage(ctx, { title, body, notice, full = false }) {
 <footer><div class="wrap foot">
   <div><img src="/static/img/logo-chiaro.svg" alt="Delizie" width="170" height="50"><p>Specialità alimentari italiane</p></div>
   <address>Via dei Banchi Vecchi 33/34, Roma<br><a href="tel:+390664003490">06.64003490</a><br><a href="mailto:info@deliziesnc.it">info@deliziesnc.it</a></address>
-  <ul><li><a href="/shop/prodotti/">Prodotti</a></li><li><a href="/shop/checkout/">Cassa</a></li><li><a href="https://www.facebook.com/deliziesnc" rel="noopener">Facebook</a></li><li><a href="/shop/privacy/">Privacy e cookie</a></li></ul>
+  <ul><li><a href="/shop/prodotti/">Prodotti</a></li><li><a href="/shop/checkout/">Cassa</a></li><li><a href="https://www.facebook.com/deliziesnc" rel="noopener">Facebook</a></li><li><a href="/shop/condizioni/">Condizioni di vendita</a></li><li><a href="/shop/privacy/">Privacy e cookie</a></li></ul>
   <p class="legal">Delizie snc di Federico Gasbarra e Mauro Massimi, C.F./P.IVA 12486571008</p>
 </div></footer>
 </body></html>`;
 }
 
-const ADMIN_NAV = [['/admin', 'Riepilogo'], ['/admin/catalogazione', 'Catalogazione'], ['/admin/prodotti', 'Prodotti'],
-  ['/admin/prezzi', 'Prezzi'], ['/admin/categorie', 'Categorie'], ['/admin/cassa', 'Carrelli e cassa'],
+const ADMIN_NAV = [['/admin', 'Riepilogo'], ['/admin/ordini', 'Ordini'], ['/admin/catalogazione', 'Catalogazione'], ['/admin/prodotti', 'Prodotti'],
+  ['/admin/prezzi', 'Prezzi'], ['/admin/categorie', 'Categorie'], ['/admin/spedizioni', 'Spedizioni'],
+  ['/admin/pagamenti', 'Pagamenti'], ['/admin/cassa', 'Carrelli'],
   ['/admin/clienti', 'Clienti'], ['/admin/messaggi', 'Messaggi'], ['/admin/account', 'Accesso']];
 
 export function adminPage({ title, body, path, ok, error, bare = false }) {
