@@ -102,15 +102,15 @@ export function shopRouter(db) {
       FROM categories c WHERE c.parent_id IS NULL ORDER BY c.position, c.id`, [SCENE])]);
     const gifts = cats.find((c) => c.slug === 'idee-regalo');
     await send(req, res, { title: 'Specialità alimentari italiane', full: true, body: html`
-    <section class="hero"><div class="hero-photos"><img src="/static/img/negozio/3118.jpg" width="1024" height="678" alt="La bottega Delizie: arco in mattoni, scaffali di vini e banco di specialità"><img src="/static/img/negozio/3114.jpg" width="678" height="1024" alt="La parete dei vini"></div>
-      <div class="sign"><div class="wrap"><h1>Specialità italiane nel centro di Roma</h1><p>Vini, pasta, conserve, dolci e idee regalo da tutta Italia. Ci trovi in Via dei Banchi Vecchi 33/34.</p><a class="btn" href="/shop/prodotti/">Vedi i prodotti</a></div></div></section>
+    <section class="hero"><div class="wrap"><div class="frame"><img src="/static/img/negozio/3118.jpg" width="1024" height="678" alt="La bottega Delizie: arco in mattoni, scaffali di vini e banco di specialità"></div>
+      <div class="sign"><h1>Specialità italiane nel centro di Roma</h1><p>Vini, pasta, conserve, dolci e idee regalo da tutta Italia. Ci trovi in Via dei Banchi Vecchi 33/34.</p><a class="btn" href="/shop/prodotti/">Vedi i prodotti</a></div></div></section>
     <section class="wrap sec"><div class="sec-head"><h2>Categorie</h2><a href="/shop/prodotti/">Tutti i prodotti</a></div>
       <ul class="tiles">${cats.filter((c) => c !== gifts && c.image).map((c) => html`<li><a href="${categoryUrl(c)}"><span>${c.name}</span><img class="${SCENE.includes(c.image) ? 'scene' : ''}" src="${c.image}" alt="" loading="lazy"></a></li>`)}</ul></section>
     ${featured.length ? html`<section class="wrap sec"><div class="sec-head"><h2>Prodotti in evidenza</h2></div><ul class="products">${featured.map(card)}</ul></section>` : ''}
-    ${gifts ? html`<section class="wrap sec"><div class="gifts"><img src="/static/img/negozio/3116.jpg" width="1024" height="678" alt="Confezioni regalo e cassette di vino sul banco" loading="lazy"><div><h2>Idee regalo</h2><p>Dolci, vini e specialità da regalare. Se cerchi una confezione particolare, chiamaci o passa in negozio.</p><a class="btn" href="${categoryUrl(gifts)}">Vedi le idee regalo</a></div></div></section>` : ''}
+    ${gifts ? html`<section class="wrap sec"><div class="gifts"><div><h2>Idee regalo</h2><p>Dolci, vini e specialità da regalare. Se cerchi una confezione particolare, chiamaci o passa in negozio.</p><a class="btn" href="${categoryUrl(gifts)}">Vedi le idee regalo</a></div><img src="/static/img/negozio/3116.jpg" width="1024" height="678" alt="Confezioni regalo e cassette di vino sul banco" loading="lazy"></div></section>` : ''}
     <section class="wrap sec visit"><div><h2>Il negozio</h2><address>Via dei Banchi Vecchi 33/34, Roma<br>Rione Ponte, a due passi da San Pietro<br>Tel. <a href="tel:+390664003490">06.64003490</a><br><a href="mailto:info@deliziesnc.it">info@deliziesnc.it</a></address>
       <a class="btn ghost" href="https://www.google.com/maps/search/?api=1&amp;query=Via+dei+Banchi+Vecchi+33+Roma" rel="noopener">Apri la mappa</a></div>
-      <img src="/static/img/negozio/3110.jpg" alt="Il banco con pasta, dolci e confezioni" loading="lazy"><img src="/static/img/negozio/3119.jpg" alt="Gli scaffali sotto l’arco" loading="lazy"></section>` });
+      <img src="/static/img/negozio/3110.jpg" alt="Il banco con pasta, dolci e confezioni" loading="lazy"></section>` });
   });
 
   const listing = async (req, res, { title, categoryIds, intro }) => {
